@@ -1,7 +1,7 @@
 /*
  * Copyright (C) 2017 The Android Open Source Project
  *
- * Portions copyright (C) 2017 Broadcom Limited
+ * Portions copyright (C) 2023 Broadcom Limited
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -33,7 +33,7 @@
 #include <netlink/socket.h>
 #include <netlink/handlers.h>
 
-#include "wifi_hal.h"
+#include <hardware_legacy/wifi_hal.h>
 #include "common.h"
 #include "cpp_bindings.h"
 
@@ -166,14 +166,11 @@ void wifi_unregister_handler(wifi_handle handle, int cmd)
     pthread_mutex_unlock(&info->cb_lock);
 }
 
-void wifi_unregister_vendor_handler(wifi_handle handle, uint32_t id, int subcmd)
+void wifi_unregister_vendor_handler_without_lock(wifi_handle handle, uint32_t id, int subcmd)
 {
     hal_info *info = (hal_info *)handle;
 
-    pthread_mutex_lock(&info->cb_lock);
-
     for (int i = 0; i < info->num_event_cb; i++) {
-
         if (info->event_cb[i].nl_cmd == NL80211_CMD_VENDOR
                 && info->event_cb[i].vendor_id == id
                 && info->event_cb[i].vendor_subcmd == subcmd) {
@@ -185,10 +182,16 @@ void wifi_unregister_vendor_handler(wifi_handle handle, uint32_t id, int subcmd)
             break;
         }
     }
-
-    pthread_mutex_unlock(&info->cb_lock);
 }
 
+void wifi_unregister_vendor_handler(wifi_handle handle, uint32_t id, int subcmd)
+{
+    hal_info *info = (hal_info *)handle;
+
+    pthread_mutex_lock(&info->cb_lock);
+    wifi_unregister_vendor_handler_without_lock(handle, id, subcmd);
+    pthread_mutex_unlock(&info->cb_lock);
+}
 
 wifi_error wifi_register_cmd(wifi_handle handle, int id, WifiCommand *cmd)
 {
@@ -303,4 +306,43 @@ void set_hautil_mode(bool util_mode)
 bool get_halutil_mode()
 {
     return halutil_mode;
+}
+/* pretty hex print a contiguous buffer */
+void prhex(const char *msg, u8 *buf, u32 nbytes)
+{
+    char line[128];
+    char *p;
+    int len = sizeof(line);
+    int nchar;
+    u32 i;
+
+    if (msg && (msg[0] != '\0')) {
+        ALOGE("%s: len %d\n", msg, nbytes);
+    }
+
+    p = line;
+    for (i = 0; i < nbytes; i++) {
+        if (i % 16 == 0) {
+            nchar = snprintf(p, len, "  %04d: ", i);    /* line prefix */
+            p += nchar;
+            len -= nchar;
+        }
+
+        if (len > 0) {
+            nchar = snprintf(p, len, "%02x ", buf[i]);
+            p += nchar;
+            len -= nchar;
+        }
+
+        if (i % 16 == 15) {
+            ALOGE("%s\n", line);       /* flush line */
+            p = line;
+            len = sizeof(line);
+        }
+    }
+
+    /* flush last partial line */
+    if (p != line) {
+        ALOGE("%s\n", line);
+    }
 }
